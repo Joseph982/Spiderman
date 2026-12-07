@@ -18,27 +18,53 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup templates
+      - name: Find the Godot project
+        id: loc
+        run: |
+          echo "=== Files in repo root ==="
+          ls -la
+          PJ=$(find . -name project.godot -not -path '*/.godot/*' | head -1)
+          if [ -z "$PJ" ]; then
+            echo "::error::project.godot was not found anywhere in this repo. Upload the project files (project.godot, scenes, scripts, shaders, export_presets.cfg) into the repo."
+            exit 1
+          fi
+          DIR=$(dirname "$PJ")
+          echo "Project folder: $DIR"
+          ls -la "$DIR"
+          grep -n "main_scene" "$DIR/project.godot" || echo "WARNING: no main_scene line in project.godot"
+          test -f "$DIR/export_presets.cfg" || (echo "::error::export_presets.cfg missing next to project.godot" && exit 1)
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Setup templates and editor settings
         run: |
           if [ "$HOME" != "/root" ]; then
             mkdir -v -p ~/.local/share/godot/export_templates ~/.config/godot
             cp -r /root/.local/share/godot/export_templates/${GODOT_VERSION}.stable ~/.local/share/godot/export_templates/
             cp -r /root/.config/godot/. ~/.config/godot/ || true
           fi
+          ls -la ~/.config/godot || true
+          if ! ls ~/.config/godot/editor_settings-4*.tres > /dev/null 2>&1; then
+            echo "No editor settings found, writing a fallback"
+            JAVA_HOME_GUESS=$(dirname $(dirname $(readlink -f $(which java))))
+            SDK_GUESS=${ANDROID_HOME:-/usr/lib/android-sdk}
+            printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' "$SDK_GUESS" "$JAVA_HOME_GUESS" > ~/.config/godot/editor_settings-4.tres
+          fi
 
       - name: Build APK
         run: |
-          mkdir -v -p build/android
-          keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android -keystore debug.keystore -storepass android -dname "CN=Android Debug,O=Android,C=US" -validity 9999 -deststoretype pkcs12
-          export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$PWD/debug.keystore"
+          ROOT="$PWD"
+          DIR="${{ steps.loc.outputs.dir }}"
+          mkdir -v -p "$ROOT/build/android"
+          keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android -keystore "$ROOT/debug.keystore" -storepass android -dname "CN=Android Debug,O=Android,C=US" -validity 9999 -deststoretype pkcs12
+          export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$ROOT/debug.keystore"
           export GODOT_ANDROID_KEYSTORE_DEBUG_USER="androiddebugkey"
           export GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD="android"
-          godot --headless --verbose --import || true
-          godot --headless --verbose --export-debug "Android" build/android/WebRunner.apk
+          godot --headless --verbose --path "$DIR" --import || true
+          godot --headless --verbose --path "$DIR" --export-debug "Android" "$ROOT/build/android/WebRunner.apk"
+          ls -la "$ROOT/build/android"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: WebRunner-apk
           path: build/android/WebRunner.apk
-          
