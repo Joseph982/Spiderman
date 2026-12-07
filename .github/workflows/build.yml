@@ -1,4 +1,4 @@
-name: Build game
+name: Build Android APK
 
 on:
   push:
@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      GODOT_VERSION: "4.7.2"
+      GODOT_VERSION: "4.3"
     steps:
       - uses: actions/checkout@v5
 
@@ -31,10 +31,10 @@ jobs:
             done < <(find . -name '*.zip' -print0)
             dir=$(find_game)
           fi
-          if [ -z "$dir" ] || [ ! -d "$dir/sounds" ] || [ ! -d "$dir/textures" ]; then
+          if [ -z "$dir" ] || [ ! -d "$dir/shaders" ]; then
             echo "Files in this repository:"
             find . -path ./.git -prune -o -type f -print | head -n 100
-            echo "::error::Game files are missing or incomplete. Upload CrimsonRiot-github.zip to the repository as it is, then run again."
+            echo "::error::Game files are missing or incomplete. Upload WebRunner.zip to the repository as it is, then run again."
             exit 1
           fi
           echo "Game found in $dir"
@@ -64,11 +64,12 @@ jobs:
 
       - name: Set up Android signing and paths
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "build-tools;35.0.0" "platforms;android-35" > /dev/null
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "build-tools;34.0.0" "build-tools;35.0.0" "platforms;android-34" "platforms;android-35" > /dev/null
           keytool -genkeypair -keystore "$HOME/debug.keystore" -storepass android -keypass android \
             -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 9999 -dname "CN=Android Debug,O=Android,C=US"
+          majmin=$(echo "$GODOT_VERSION" | cut -d. -f1,2)
           mkdir -p "$HOME/.config/godot"
-          cat > "$HOME/.config/godot/editor_settings-${GODOT_VERSION%.*}.tres" <<SETTINGS
+          cat > "$HOME/.config/godot/editor_settings-${majmin}.tres" <<SETTINGS
           [gd_resource type="EditorSettings" format=3]
 
           [resource]
@@ -79,30 +80,17 @@ jobs:
           export/android/debug_keystore_pass = "android"
           SETTINGS
 
-      - name: Build Android APK and Windows game
+      - name: Build Android APK
         run: |
-          mkdir -p "$PROJECT/build/windows"
+          mkdir -p "$PROJECT/build"
           touch "$PROJECT/build/.gdignore"
-          timeout 600 "$GODOT" --headless --path "$PROJECT" --export-debug "Android" "$PROJECT/build/CrimsonRiot.apk"
-          timeout 600 "$GODOT" --headless --path "$PROJECT" --export-release "Windows Desktop" "$PROJECT/build/windows/CrimsonRiot.exe"
-          test -s "$PROJECT/build/CrimsonRiot.apk"
-          test -s "$PROJECT/build/windows/CrimsonRiot.exe"
+          export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$HOME/debug.keystore"
+          export GODOT_ANDROID_KEYSTORE_DEBUG_USER="androiddebugkey"
+          export GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD="android"
+          timeout 900 "$GODOT" --headless --path "$PROJECT" --export-debug "Android" "$PROJECT/build/WebRunner.apk"
+          test -s "$PROJECT/build/WebRunner.apk"
 
       - uses: actions/upload-artifact@v6
         with:
-          name: CrimsonRiot-Android
-          path: ${{ env.PROJECT }}/build/CrimsonRiot.apk
-
-      - uses: actions/upload-artifact@v6
-        with:
-          name: CrimsonRiot-Windows
-          path: ${{ env.PROJECT }}/build/windows/
-
-      - name: Test-play every mode and report script errors
-        run: |
-          timeout 600 "$GODOT" --headless --fixed-fps 60 --path "$PROJECT" res://tools/smoke_test.tscn > smoke.log 2>&1 || true
-          cat smoke.log
-          if grep -q "SCRIPT ERROR" smoke.log || ! grep -q "SMOKE TEST FINISHED" smoke.log; then
-            echo "::error::The test run found problems. Copy the SCRIPT ERROR lines from this step."
-            exit 1
-          fi
+          name: WebRunner-Android
+          path: ${{ env.PROJECT }}/build/WebRunner.apk
